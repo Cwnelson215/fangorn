@@ -495,6 +495,10 @@ type Goal struct {
 	// from MonthlyFrom; nil when it has none. Always nil on a monthly goal.
 	MonthlyAmount *float64 `json:"monthly_amount"`
 	MonthlyFrom   *string  `json:"monthly_from"`
+	// ParentID, on a monthly goal, is the long-term goal it counts toward: it is
+	// that month's chunk of it, and what fills it fills that goal too.
+	ParentID   *int    `json:"parent_id"`
+	ParentName *string `json:"parent_name,omitempty"`
 }
 
 // SavingsLine is one goal's share of a month's budget: what was planned and

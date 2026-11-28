@@ -304,6 +304,15 @@ account (`internal/goalfill`, pure, in cents; `ledger.goalFills` loads it):
   on the same date don't dip into savings.
 - A monthly goal closes with its month: what it held then is what it saved, and its money becomes
   free. A reached goal takes no more but keeps what it holds.
+- A monthly goal can **count toward** a long-term goal on the same account (`goals.parent_id`,
+  "Counts toward" on the monthly goal form; `assertParent`): it is that month's chunk of it. What
+  fills the monthly goal fills the long-term goal too — one amount of money on both (the long-term
+  goal's `goalfill.Entry.Via` names the monthly goal it came through, and `FilledIn` skips those so
+  the account's money isn't counted twice) — and when the month closes the money stays with the
+  long-term goal instead of coming free. The chunk replaces the long-term goal's own plan that
+  month (`share` is 0, and `savingsLines` drops its line). Spending that drains the shared money
+  takes it off both. Without the link they compete: the monthly goal takes its target first and
+  only what's left reaches the long-term goal.
 
 Nothing is stored: `goalSelect` leaves `saved` at 0 for linked goals and `withFills` /
 `savingsLines` fill it in, so editing or deleting any transaction just replays. Goals come in **two
@@ -573,6 +582,7 @@ monthly goals after).
 each month's income-category budgets into their sum and deleting them.
 `024_assistant_context` adds `households.assistant_instructions`, `assistant_files` and
 `chats.context` (what Ask knows beyond the ledger, snapshotted per chat).
+`025_goal_parents` adds `goals.parent_id` (a monthly goal counting toward a long-term goal).
 
 ## Conventions
 

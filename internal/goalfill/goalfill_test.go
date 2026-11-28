@@ -206,3 +206,104 @@ func TestEntriesNameTheMovements(t *testing.T) {
 		t.Errorf("entries = %+v, want one of $2,000", e)
 	}
 }
+
+func monthly(id, priority, parent int, month string, target int64) Goal {
+	start := d(month)
+	return Goal{ID: id, Priority: priority, Start: start, End: start.AddDate(0, 1, 0),
+		Target: target * 100, Parent: parent}
+}
+
+
+// A monthly goal counting toward a long-term goal is that month's chunk of it:
+// what fills the month fills the long-term goal too, and stays there after the
+// month closes. This is the House Fund as entered: October's transfer sent on
+// Oct 30, November's transfer and a paycheck deposited there.
+func TestMonthlyCountsTowardLongTerm(t *testing.T) {
+	house := Goal{ID: 4, Priority: 4, Start: d("2026-09-27"), Target: 50000 * 100}
+	goals := []Goal{
+		house,
+		monthly(3, 5, 4, "2026-10-01", 0),
+		monthly(11, 8, 4, "2026-11-01", 0),
+	}
+	goals[1].Target = 188460
+	goals[2].Target = 319646
+	moves := []Movement{
+		{ID: 1, Date: d("2026-10-30"), Amount: 188460, Saving: true},
+		{ID: 2, Date: d("2026-11-13"), Amount: 210986, Saving: true},
+		{ID: 3, Date: d("2026-11-18"), Amount: 108660, Saving: true},
+	}
+	got := Replay(Account{Opening: 216026}, goals, moves)
+	if got[3].Saved != 188460 || got[11].Saved != 319646 {
+		t.Errorf("months saved %d and %d", got[3].Saved, got[11].Saved)
+	}
+	if got[4].Saved != 188460+319646 {
+		t.Errorf("long-term goal holds %d, want %d", got[4].Saved, 188460+319646)
+	}
+	if m := got[4].Moved[d("2026-11-01")]; m != 319646 {
+		t.Errorf("long-term goal's November = %d", m)
+	}
+	for _, e := range got[4].Entries {
+		if e.Via == 0 {
+			t.Errorf("entry %+v should have come through a monthly goal", e)
+		}
+	}
+
+	// Without the link they compete: the monthly goals take it all, and their
+	// money comes free when each month closes.
+	goals[1].Parent, goals[2].Parent = 0, 0
+	got = Replay(Account{Opening: 216026}, goals, moves)
+	if got[4].Saved != 0 {
+		t.Errorf("unlinked long-term goal holds %d", got[4].Saved)
+	}
+}
+
+// The month's chunk replaces the long-term goal's own plan that month, so the
+// month isn't asked for twice; money past the chunk still overflows to it.
+func TestMonthlyReplacesPlan(t *testing.T) {
+	goals := []Goal{longTerm(1, 1, 10000, 500), monthly(2, 2, 1, "2026-02-01", 300)}
+	got := Replay(Account{}, goals, []Movement{
+		in("2026-01-10", 600), // January: the plan, then overflow
+		in("2026-02-10", 400), // February: the chunk takes 300, 100 overflows
+	})
+	check(t, "chunk", got[2].Saved, 300)
+	check(t, "long-term January", got[1].Moved[d("2026-01-01")], 600)
+	check(t, "long-term February", got[1].Moved[d("2026-02-01")], 400)
+	check(t, "long-term", got[1].Saved, 1000)
+}
+
+// Spending that reaches a chunk's money takes it from both; spending that
+// reaches the long-term goal first takes the chunk's share with it.
+func TestDrainingSharedMoney(t *testing.T) {
+	// Chunk ranks below: drained first, and its shared money leaves both.
+	goals := []Goal{longTerm(1, 1, 10000, 0), monthly(2, 2, 1, "2026-01-01", 500)}
+	got := Replay(Account{}, goals, []Movement{
+		in("2026-01-05", 800), // chunk 500 (shared), long-term +300 overflow
+		other("2026-01-20", -200),
+	})
+	check(t, "chunk", got[2].Saved, 300)
+	check(t, "long-term", got[1].Saved, 600)
+	check(t, "long-term drained", got[1].Drained[d("2026-01-01")], 200)
+
+	// Chunk ranks above: the long-term goal drains first, and once it is below
+	// what the chunk shares with it, the chunk follows.
+	goals = []Goal{longTerm(1, 2, 10000, 0), monthly(2, 1, 1, "2026-01-01", 500)}
+	got = Replay(Account{}, goals, []Movement{
+		in("2026-01-05", 800),
+		other("2026-01-20", -600),
+	})
+	check(t, "long-term", got[1].Saved, 200)
+	check(t, "chunk clipped", got[2].Saved, 200)
+	var sum int64
+	for _, e := range got[2].Entries {
+		sum += e.Amount
+	}
+	check(t, "chunk entries", sum, 200)
+}
+
+// A link to a goal that isn't a long-term goal on the account is ignored.
+func TestBadParentIgnored(t *testing.T) {
+	goals := []Goal{monthly(1, 1, 99, "2026-01-01", 500), monthly(2, 2, 1, "2026-01-01", 500)}
+	got := Replay(Account{}, goals, []Movement{in("2026-01-05", 700)})
+	check(t, "first", got[1].Saved, 500)
+	check(t, "second", got[2].Saved, 200)
+}

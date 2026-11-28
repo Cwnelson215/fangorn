@@ -122,7 +122,10 @@ func (s *Service) savingsLines(ctx context.Context, householdID int, monthStart 
 		                 AND gc.date >= $2::date AND gc.date < ($2::date + INTERVAL '1 month')), 0)
 		        END
 		 FROM g LEFT JOIN plan ON plan.goal_id = g.id
-		 WHERE g.month IS NOT NULL OR plan.amount IS NOT NULL
+		 WHERE g.month IS NOT NULL
+		    OR (plan.amount IS NOT NULL
+		        -- a monthly goal counting toward it is its line this month
+		        AND NOT EXISTS (SELECT 1 FROM goals c WHERE c.parent_id = g.id AND c.month = $2::date))
 		 ORDER BY g.priority, g.id`,
 		householdID, monthStart)
 	if err != nil {

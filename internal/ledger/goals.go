@@ -53,9 +53,10 @@ const goalSelect = `
 	              ), 0)
 	       END AS saved,
 	       g.started_on, p.amount AS monthly_amount, p.effective_from AS monthly_from, g.month,
-	       g.priority
+	       g.priority, g.parent_id, pg.name AS parent_name
 	FROM goals g
 	LEFT JOIN accounts a ON a.id = g.account_id
+	LEFT JOIN goals pg ON pg.id = g.parent_id
 	LEFT JOIN LATERAL (
 	  SELECT gp.amount, gp.effective_from FROM goal_plans gp
 	  WHERE gp.goal_id = g.id ORDER BY gp.effective_from DESC LIMIT 1
@@ -69,12 +70,17 @@ func scanGoal(rows interface{ Scan(...any) error }) (models.Goal, error) {
 	var startedOn time.Time
 	var monthly sql.NullFloat64
 	var monthlyFrom, month sql.NullTime
+	var parentID sql.NullInt64
+	var parentName sql.NullString
 
 	err := rows.Scan(&g.ID, &g.Name, &g.TargetAmount, &targetDate, &accountID,
-		&accountName, &notes, &g.Achieved, &g.Saved, &startedOn, &monthly, &monthlyFrom, &month, &g.Priority)
+		&accountName, &notes, &g.Achieved, &g.Saved, &startedOn, &monthly, &monthlyFrom, &month, &g.Priority,
+		&parentID, &parentName)
 	if err != nil {
 		return g, err
 	}
+	g.ParentID = intPtr(parentID)
+	g.ParentName = strPtr(parentName)
 	g.StartedOn = dateStr(startedOn)
 	g.Month = dateStrPtr(month)
 	// A stop row leaves the latest plan with no amount: no monthly share.
@@ -159,6 +165,9 @@ type GoalInput struct {
 	// from MonthlyFrom (default: this month) until changed; nil for none.
 	MonthlyAmount *float64 `json:"monthly_amount"`
 	MonthlyFrom   *string  `json:"monthly_from"`
+	// ParentID, on a monthly goal, is the long-term goal on the same account it
+	// counts toward (it is that month's chunk of it); nil for none.
+	ParentID *int `json:"parent_id"`
 }
 
 func (in *GoalInput) normalize() error {
@@ -176,12 +185,48 @@ func (in *GoalInput) normalize() error {
 	if in.Month != nil && in.MonthlyAmount != nil {
 		return invalid("a monthly goal is its month's amount; it has no monthly share of its own")
 	}
+	if in.ParentID != nil && *in.ParentID == 0 {
+		in.ParentID = nil
+	}
+	if in.ParentID != nil && in.Month == nil {
+		return invalid("only a monthly goal can count toward a long-term goal")
+	}
 	if in.TargetDate != nil && *in.TargetDate != "" {
 		if _, err := models.ParseDate(*in.TargetDate); err != nil {
 			return invalid("target_date must be YYYY-MM-DD")
 		}
 	} else {
 		in.TargetDate = nil
+	}
+	return nil
+}
+
+// assertParent checks that a monthly goal's parent is one of the household's
+// long-term goals, saving into the same account: the money it counts is the
+// money that fills the monthly goal, so it has to be on the same account.
+func (s *Service) assertParent(ctx context.Context, householdID int, in GoalInput) error {
+	if in.ParentID == nil {
+		return nil
+	}
+	if in.AccountID == nil {
+		return invalid("a goal tracked by hand can't count toward another goal")
+	}
+	var month sql.NullTime
+	var accountID sql.NullInt64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT month, account_id FROM goals WHERE household_id = $1 AND id = $2`,
+		householdID, *in.ParentID).Scan(&month, &accountID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return invalid("that goal doesn't exist")
+	}
+	if err != nil {
+		return fmt.Errorf("loading the goal it counts toward: %w", err)
+	}
+	if month.Valid {
+		return invalid("a monthly goal can only count toward a long-term goal")
+	}
+	if !accountID.Valid || int(accountID.Int64) != *in.AccountID {
+		return invalid("it can only count toward a long-term goal saving into the same account")
 	}
 	return nil
 }
@@ -194,6 +239,9 @@ func (s *Service) CreateGoal(ctx context.Context, householdID int, in GoalInput)
 		if err := s.assertAccount(ctx, householdID, *in.AccountID); err != nil {
 			return models.Goal{}, err
 		}
+	}
+	if err := s.assertParent(ctx, householdID, in); err != nil {
+		return models.Goal{}, err
 	}
 
 	// A goal counts what's added from today, in the household's calendar, and
@@ -212,12 +260,13 @@ func (s *Service) CreateGoal(ctx context.Context, householdID int, in GoalInput)
 	err = s.inTx(func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx,
 			`INSERT INTO goals (household_id, name, target_amount, target_date, account_id, notes,
-			                    started_on, month, priority)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
+			                    started_on, month, parent_id, priority)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,
 			         (SELECT COALESCE(MAX(priority), 0) + 1 FROM goals WHERE household_id = $1))
 			 RETURNING id`,
 			householdID, in.Name, in.TargetAmount, nullStr(in.TargetDate),
 			nullInt(in.AccountID), nullStr(in.Notes), today.Format(models.DateOnly), nullStr(month),
+			nullInt(in.ParentID),
 		).Scan(&id); err != nil {
 			return fmt.Errorf("creating goal: %w", err)
 		}
@@ -240,6 +289,9 @@ func (s *Service) UpdateGoal(ctx context.Context, householdID, id int, in GoalIn
 		if err := s.assertAccount(ctx, householdID, *in.AccountID); err != nil {
 			return models.Goal{}, err
 		}
+	}
+	if err := s.assertParent(ctx, householdID, in); err != nil {
+		return models.Goal{}, err
 	}
 
 	household, err := s.household(ctx, householdID)
@@ -268,10 +320,10 @@ func (s *Service) UpdateGoal(ctx context.Context, householdID, id int, in GoalIn
 
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE goals SET name = $1, target_amount = $2, target_date = $3,
-			        account_id = $4, notes = $5, month = $6, updated_at = NOW()
+			        account_id = $4, notes = $5, month = $6, parent_id = $9, updated_at = NOW()
 			 WHERE household_id = $7 AND id = $8`,
 			in.Name, in.TargetAmount, nullStr(in.TargetDate), nullInt(in.AccountID),
-			nullStr(in.Notes), nullStr(month), householdID, id); err != nil {
+			nullStr(in.Notes), nullStr(month), householdID, id, nullInt(in.ParentID)); err != nil {
 			return fmt.Errorf("updating goal: %w", err)
 		}
 		if month == nil {

@@ -90,6 +90,17 @@
 	let goalTarget = $state('');
 	let goalDate = $state('');
 	let goalAccountId = $state(0);
+	// On a monthly goal: the long-term goal it counts toward (0 for none).
+	let goalParentId = $state(0);
+	// The long-term goals a monthly goal can count toward: the ones saving into
+	// the same account (plus the one it already names, should that be reached).
+	let parentChoices = $derived(
+		goalAccountId
+			? goals.filter(
+					(g) => g.account_id === goalAccountId && (!g.achieved || g.id === goalParentId)
+				)
+			: []
+	);
 	let goalNotes = $state('');
 	let goalMonthly = $state('');
 	// "YYYY-MM": the month a long-term goal's monthly share applies from.
@@ -304,6 +315,7 @@
 		goalTarget = '';
 		goalDate = '';
 		goalAccountId = 0;
+		goalParentId = 0;
 		goalNotes = '';
 		goalMonthly = '';
 		goalError = null;
@@ -321,6 +333,7 @@
 		goalTarget = String(goal.target_amount);
 		goalDate = goal.target_date ?? '';
 		goalAccountId = goal.account_id ?? 0;
+		goalParentId = goal.parent_id ?? 0;
 		goalNotes = goal.notes ?? '';
 		goalMonthly = goal.monthly_amount != null ? String(goal.monthly_amount) : '';
 		goalError = null;
@@ -337,7 +350,9 @@
 			month: goalMonth ? goalMonth.slice(0, 7) : null,
 			monthly_amount:
 				!goalMonth && parseFloat(goalMonthly) > 0 ? Math.abs(parseFloat(goalMonthly)) : null,
-			monthly_from: goalMonth ? null : goalMonthlyFrom || null
+			monthly_from: goalMonth ? null : goalMonthlyFrom || null,
+			parent_id:
+				goalMonth && parentChoices.some((g) => g.id === goalParentId) ? goalParentId : null
 		};
 	}
 
@@ -1191,6 +1206,21 @@
 				<AccountOptions {accounts} />
 			</select>
 		</Field>
+
+		{#if goalMonth && parentChoices.length > 0}
+			<Field
+				label="Counts toward"
+				id="goalParent"
+				hint="Make this month's chunk of a long-term goal: what fills it fills that goal too, and stays there after the month."
+			>
+				<select id="goalParent" bind:value={goalParentId} disabled={goalSaving}>
+					<option value={0}>Nothing else</option>
+					{#each parentChoices as g (g.id)}
+						<option value={g.id}>{g.name}</option>
+					{/each}
+				</select>
+			</Field>
+		{/if}
 
 		<Field label="Notes" id="goalNotes">
 			<textarea id="goalNotes" bind:value={goalNotes} disabled={goalSaving}></textarea>

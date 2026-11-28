@@ -36,7 +36,8 @@ func (f goalFill) FilledIn(monthStart string) int64 {
 	to := from.AddDate(0, 1, 0)
 	var sum int64
 	for _, e := range f.entries {
-		if e.Amount > 0 && !e.Date.Before(from) && e.Date.Before(to) {
+		// Money that came through a monthly goal counts on that goal's line.
+		if e.Amount > 0 && e.Via == 0 && !e.Date.Before(from) && e.Date.Before(to) {
 			sum += e.Amount
 		}
 	}
@@ -71,7 +72,7 @@ func (s *Service) goalFills(ctx context.Context, householdID int) (map[int]goalF
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT g.id, g.account_id, g.priority, COALESCE(g.month, g.started_on), g.month,
 		        (g.achieved_at AT TIME ZONE h.timezone)::date, g.target_amount,
-		        a.starting_balance, a.id = h.income_account_id
+		        a.starting_balance, a.id = h.income_account_id, COALESCE(g.parent_id, 0)
 		 FROM goals g
 		 JOIN households h ON h.id = g.household_id
 		 JOIN accounts a ON a.id = g.account_id AND a.household_id = g.household_id
@@ -98,7 +99,7 @@ func (s *Service) goalFills(ctx context.Context, householdID int) (map[int]goalF
 		var target, opening float64
 		var income sql.NullBool
 		if err := rows.Scan(&g.ID, &accountID, &g.Priority, &start, &month, &reached, &target,
-			&opening, &income); err != nil {
+			&opening, &income, &g.Parent); err != nil {
 			return nil, fmt.Errorf("scanning goal to fill: %w", err)
 		}
 		g.Start = midnight(start)

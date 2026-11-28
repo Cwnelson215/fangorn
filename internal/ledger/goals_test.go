@@ -508,3 +508,66 @@ func TestSavingsLineShowsMoneyAddedPastTheGoal(t *testing.T) {
 		}
 	}
 }
+
+// A monthly goal counting toward a long-term goal is that month's chunk of it:
+// the money that fills it fills the long-term goal too, and the long-term
+// goal's own plan line steps aside for the month. The link only reaches a
+// long-term goal on the same account.
+func TestMonthlyGoalCountsTowardLongTerm(t *testing.T) {
+	f := newFixture(t)
+	checking := f.account("Checking", models.AccountChecking, 10000)
+	house := f.account("House Fund", models.AccountSavings, 0)
+	other := f.account("Other", models.AccountSavings, 0)
+	today := ledger.Household{Timezone: "America/Denver"}.Today()
+	next := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
+	nextYM := next.Format("2006-01")
+
+	plan := 250.0
+	down, err := f.svc.CreateGoal(f.ctx, f.hh, ledger.GoalInput{
+		Name: "Down payment", TargetAmount: 50000, AccountID: &house.ID, MonthlyAmount: &plan,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk, err := f.svc.CreateGoal(f.ctx, f.hh, ledger.GoalInput{
+		Name: "House this month", TargetAmount: 400, AccountID: &house.ID, Month: &nextYM,
+		ParentID: &down.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chunk.ParentID == nil || *chunk.ParentID != down.ID || chunk.ParentName == nil {
+		t.Fatalf("parent = %v %v", chunk.ParentID, chunk.ParentName)
+	}
+	f.transfer(checking.ID, house.ID, 600, next.Format(models.DateOnly))
+
+	down, err = f.svc.GetGoal(f.ctx, f.hh, down.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	money(t, "long-term goal holds the chunk and the rest", down.Saved, 600)
+
+	bm, err := f.svc.BudgetMonth(f.ctx, f.hh, nextYM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bm.Savings) != 1 || bm.Savings[0].GoalID != chunk.ID {
+		t.Fatalf("savings lines = %+v, want only the month's chunk", bm.Savings)
+	}
+	money(t, "chunk", bm.Savings[0].Moved, 400)
+	money(t, "chunk's line shows all added", bm.Savings[0].Added, 600)
+
+	// Only a monthly goal, toward a long-term goal on the same account.
+	_, err = f.svc.CreateGoal(f.ctx, f.hh, ledger.GoalInput{
+		Name: "Wrong account", TargetAmount: 100, AccountID: &other.ID, Month: &nextYM, ParentID: &down.ID,
+	})
+	wantInvalid(t, err)
+	_, err = f.svc.CreateGoal(f.ctx, f.hh, ledger.GoalInput{
+		Name: "Toward a month", TargetAmount: 100, AccountID: &house.ID, Month: &nextYM, ParentID: &chunk.ID,
+	})
+	wantInvalid(t, err)
+	_, err = f.svc.CreateGoal(f.ctx, f.hh, ledger.GoalInput{
+		Name: "Long-term child", TargetAmount: 100, AccountID: &house.ID, ParentID: &down.ID,
+	})
+	wantInvalid(t, err)
+}

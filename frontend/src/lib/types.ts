@@ -356,6 +356,12 @@ export interface Goal {
 	/** A long-term goal's ongoing monthly share of the budget, from monthly_from; null for none. */
 	monthly_amount: number | null;
 	monthly_from: string | null;
+	/**
+	 * On a monthly goal: the long-term goal (same account) it counts toward — it is that
+	 * month's chunk of it, so what fills it fills that goal too, and stays there.
+	 */
+	parent_id: number | null;
+	parent_name?: string | null;
 }
 
 /** One goal's share of a month's budget. */
@@ -767,6 +773,8 @@ export interface GoalInput {
 	/** A long-term goal's monthly share, applying from monthly_from ("YYYY-MM") until changed. */
 	monthly_amount: number | null;
 	monthly_from: string | null;
+	/** On a monthly goal: the long-term goal on the same account it counts toward. */
+	parent_id: number | null;
 }
 
 /** A phone's key for the iPhone Shortcut. The key itself is only returned once. */

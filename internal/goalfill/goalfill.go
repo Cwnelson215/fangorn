@@ -20,6 +20,12 @@
 // money is still in the account. A monthly goal closes with its month; what it
 // held then is what it saved, and its money becomes free.
 //
+// A monthly goal can instead count toward a long-term goal (Goal.Parent): it is
+// that month's chunk of it. Whatever fills it fills the long-term goal too —
+// one amount of money, shown on both — and that month's chunk replaces the
+// long-term goal's own plan for the month. When the month closes the money
+// stays with the long-term goal rather than coming free.
+//
 // Amounts are in cents so a long replay can't drift.
 package goalfill
 
@@ -45,6 +51,10 @@ type Goal struct {
 	// Plans is a long-term goal's monthly share, versioned by month; a plan
 	// with no amount stops the share. Unused on a monthly goal.
 	Plans []Plan
+	// Parent, on a monthly goal, is the ID of the long-term goal on the same
+	// account that it counts toward; 0 for none. A Parent that isn't one of
+	// the account's long-term goals is ignored.
+	Parent int
 }
 
 type Plan struct {
@@ -91,6 +101,10 @@ type Entry struct {
 	ID     int // the Movement's ID
 	Date   time.Time
 	Amount int64
+	// Via, on a long-term goal's entry, is the monthly goal the money came
+	// through: the same money is on that goal's entries too. 0 when the goal
+	// took or gave it up itself.
+	Via int
 }
 
 // MonthStart returns the first day of t's month.
@@ -103,6 +117,14 @@ type state struct {
 	held   int64
 	closed bool
 	res    *Result
+	// On a monthly goal counting toward a long-term one: that goal, and how
+	// much of held is also held by it.
+	parent *state
+	ridden int64
+	// On a long-term goal: the monthly goals counting toward it (in priority
+	// order), and the months they cover, where they replace its plan.
+	children    []*state
+	childMonths map[time.Time]bool
 }
 
 // Replay runs the account's movements against its goals. Movements must be in
@@ -119,6 +141,22 @@ func Replay(account Account, goals []Goal, movements []Movement) map[int]*Result
 		}
 		return states[i].goal.ID < states[j].goal.ID
 	})
+	byID := map[int]*state{}
+	for _, s := range states {
+		byID[s.goal.ID] = s
+	}
+	for _, s := range states {
+		p := byID[s.goal.Parent]
+		if s.goal.Parent == 0 || s.goal.End.IsZero() || p == nil || !p.goal.End.IsZero() {
+			continue
+		}
+		s.parent = p
+		p.children = append(p.children, s)
+		if p.childMonths == nil {
+			p.childMonths = map[time.Time]bool{}
+		}
+		p.childMonths[MonthStart(s.goal.Start)] = true
+	}
 
 	free := account.Opening
 	for i := 0; i < len(movements); {
@@ -133,8 +171,9 @@ func Replay(account Account, goals []Goal, movements []Movement) map[int]*Result
 			if !s.closed && !s.goal.End.IsZero() && !day.Before(s.goal.End) {
 				s.closed = true
 				s.res.Saved = s.held
-				free += s.held
-				s.held = 0
+				// What also sits in its long-term goal stays there.
+				free += s.held - s.ridden
+				s.held, s.ridden = 0, 0
 			}
 		}
 		for _, m := range movements[i:j] {
@@ -194,20 +233,56 @@ func drain(states []*state, m Movement, free int64) int64 {
 	fromFree := min(max(free, 0), amount)
 	free -= fromFree
 	amount -= fromFree
-	month := MonthStart(day)
 	for i := len(states) - 1; i >= 0 && amount > 0; i-- {
 		s := states[i]
 		if s.closed || s.held <= 0 {
 			continue
 		}
 		t := min(s.held, amount)
-		s.held -= t
-		s.res.Moved[month] -= t
-		s.res.Drained[month] += t
-		s.res.Entries = append(s.res.Entries, Entry{ID: m.ID, Date: day, Amount: -t})
+		own := s.held - s.ridden
+		s.lose(m.ID, day, t, 0)
 		amount -= t
+		if s.parent != nil {
+			// Its own money goes first; past that, the money it shares with its
+			// long-term goal leaves both.
+			if shared := t - own; shared > 0 {
+				s.ridden -= shared
+				s.parent.lose(m.ID, day, shared, s.goal.ID)
+				s.parent.clip(m.ID, day)
+			}
+		}
+		s.clip(m.ID, day)
 	}
 	return free - amount
+}
+
+// clip, after a long-term goal lost money, takes it off the monthly goals that
+// shared it — the lowest priority first — so none claims money the long-term
+// goal no longer holds.
+func (s *state) clip(id int, day time.Time) {
+	var shared int64
+	for _, c := range s.children {
+		shared += c.ridden
+	}
+	for i := len(s.children) - 1; i >= 0 && shared > s.held; i-- {
+		c := s.children[i]
+		t := min(c.ridden, shared-s.held)
+		if t <= 0 {
+			continue
+		}
+		c.ridden -= t
+		c.lose(id, day, t, 0)
+		shared -= t
+	}
+}
+
+// lose records money taken back out of the goal.
+func (s *state) lose(id int, day time.Time, amount int64, via int) {
+	month := MonthStart(day)
+	s.held -= amount
+	s.res.Moved[month] -= amount
+	s.res.Drained[month] += amount
+	s.res.Entries = append(s.res.Entries, Entry{ID: id, Date: day, Amount: -amount, Via: via})
 }
 
 func (s *state) open(day time.Time) bool {
@@ -222,6 +297,10 @@ func (s *state) open(day time.Time) bool {
 func (s *state) share(month time.Time) int64 {
 	if !s.goal.End.IsZero() {
 		return s.goal.Target
+	}
+	// A monthly goal counting toward it is its share of that month.
+	if s.childMonths[month] {
+		return 0
 	}
 	var amount int64
 	var from time.Time
@@ -241,14 +320,27 @@ func (s *state) take(m Movement, amount int64) int64 {
 	if amount <= 0 {
 		return 0
 	}
+	s.gain(m, amount, 0)
+	// The same money counts toward its long-term goal, up to that goal's target.
+	if p := s.parent; p != nil && p.open(m.Date) {
+		if r := min(amount, p.goal.Target-p.held); r > 0 {
+			p.gain(m, r, s.goal.ID)
+			s.ridden += r
+		}
+	}
+	return amount
+}
+
+// gain records money m put into the goal.
+func (s *state) gain(m Movement, amount int64, via int) {
 	s.held += amount
 	s.res.Moved[MonthStart(m.Date)] += amount
 	// One movement can reach a goal twice: its share of the month, then the
 	// overflow toward its target.
-	if n := len(s.res.Entries); n > 0 && s.res.Entries[n-1].ID == m.ID && s.res.Entries[n-1].Amount > 0 {
+	if n := len(s.res.Entries); n > 0 && s.res.Entries[n-1].ID == m.ID &&
+		s.res.Entries[n-1].Via == via && s.res.Entries[n-1].Amount > 0 {
 		s.res.Entries[n-1].Amount += amount
 	} else {
-		s.res.Entries = append(s.res.Entries, Entry{ID: m.ID, Date: m.Date, Amount: amount})
+		s.res.Entries = append(s.res.Entries, Entry{ID: m.ID, Date: m.Date, Amount: amount, Via: via})
 	}
-	return amount
 }
