@@ -265,10 +265,9 @@
 				</div>
 			{/if}
 
-			{#if trades.length > 0}
-				<!-- load() unmounts the page while it reloads, so this re-fetches after a trade. -->
-				<ValueHistoryCard id="account-value" load={history} />
-			{/if}
+			<!-- Shown with no trades too: the history is then the cash balance alone.
+			     load() unmounts the page while it reloads, so this re-fetches after a trade. -->
+			<ValueHistoryCard id="account-value" load={history} />
 
 			{#if inflow != null}
 				<GrowthProjectionCard
@@ -276,7 +275,7 @@
 					kind={account.type === 'retirement' ? 'retirement' : 'investment'}
 					start={holdings.total_value}
 					defaultMonthly={inflow}
-					loadHistory={trades.length > 0 ? () => history(0) : undefined}
+					loadHistory={() => history(0)}
 				/>
 			{/if}
 

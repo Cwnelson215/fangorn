@@ -432,8 +432,9 @@ from `regularMarketChangePercent` because a fund's latest NAV is often dated the
 ## Charts and Projections
 
 Every account type except checking, savings and cash gets a history chart and a projection on its
-page. History comes from `GET /api/accounts/{id}/value-history`, which serves **any** account named
-explicitly — one with no trades replays to its balance alone (a liability's values are negative;
+page — every investment and retirement account, trades or not. History comes from
+`GET /api/accounts/{id}/value-history`, which serves **any** account named explicitly — one with no
+trades replays to its balance alone (a liability's values are negative;
 `ValueHistoryCard liability` flips them to "owed"). The unfiltered form still means every
 securities-holding account.
 
