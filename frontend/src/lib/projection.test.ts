@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { RecurringRule } from './types';
-import { addMonths, formatDuration, monthlyEquivalent, monthlyInflow, projectGrowth, projectPayoff } from './projection';
+import {
+	addMonths,
+	expectedReturn,
+	formatDuration,
+	MARKET_RETURN,
+	monthlyEquivalent,
+	monthlyInflow,
+	projectGrowth,
+	projectPayoff
+} from './projection';
 
 describe('projectGrowth', () => {
 	it('compounds a yearly return monthly to exactly that return over a year', () => {
@@ -118,5 +127,49 @@ describe('dates', () => {
 		expect(formatDuration(40)).toBe('3 yr 4 mo');
 		expect(formatDuration(11)).toBe('11 mo');
 		expect(formatDuration(24)).toBe('2 yr');
+	});
+});
+
+describe('expectedReturn', () => {
+	const acct = (o: Partial<Parameters<typeof expectedReturn>[0]>) => ({
+		type: 'investment' as const,
+		apy: null,
+		cash_yield: null,
+		cash_balance: 0,
+		holdings_value: 0,
+		...o
+	});
+
+	it('grows an all-cash account at its fund yield, steadily', () => {
+		expect(expectedReturn(acct({ cash_balance: 5000, cash_yield: 3.7116 }))).toEqual({ rate: 3.71, steady: true });
+	});
+
+	it('uses the market return for an account that is all securities', () => {
+		expect(expectedReturn(acct({ holdings_value: 1000, cash_yield: 3.7 }))).toEqual({ rate: MARKET_RETURN, steady: false });
+	});
+
+	it('blends cash and securities by weight', () => {
+		// A quarter cash at 3%, three quarters invested at 7%.
+		const r = expectedReturn(acct({ type: 'retirement', cash_balance: 250, holdings_value: 750, cash_yield: 3 }));
+		expect(r).toEqual({ rate: 6, steady: false });
+	});
+
+	it('counts cash with no known yield as earning nothing', () => {
+		expect(expectedReturn(acct({ cash_balance: 500, holdings_value: 500 }))?.rate).toBe(3.5);
+	});
+
+	it('assumes an empty account with no yield will be invested', () => {
+		expect(expectedReturn(acct({}))).toEqual({ rate: MARKET_RETURN, steady: false });
+	});
+
+	it('gives a high-yield savings account its APY', () => {
+		expect(expectedReturn(acct({ type: 'high_yield_savings', apy: 4.35, cash_yield: 4.35 }))).toEqual({
+			rate: 4.35,
+			steady: true
+		});
+	});
+
+	it('does not project checking', () => {
+		expect(expectedReturn(acct({ type: 'checking' }))).toBeNull();
 	});
 });

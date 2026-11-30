@@ -30,7 +30,7 @@
 	import DonutChart from '$lib/components/DonutChart.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import CloseAccountCard from '$lib/components/CloseAccountCard.svelte';
-	import { monthlyInflow } from '$lib/projection';
+	import { expectedReturn, MARKET_RETURN, monthlyInflow } from '$lib/projection';
 
 	// Prices are refreshed server-side at most once a minute during market hours,
 	// so polling faster than that would only re-read the same numbers.
@@ -107,6 +107,20 @@
 	}
 
 	const history = (days: number) => getAccountValueHistory(accountId, days);
+
+	// What the projection starts from: the cash's yield blended with a market
+	// return by how much of the account is cash (an all-SPAXX account grows at
+	// SPAXX's yield, not at what stocks do).
+	let expected = $derived(detail ? expectedReturn(detail.account) : null);
+	let rateHint = $derived.by(() => {
+		const a = detail?.account;
+		if (!a || !expected || a.type === 'high_yield_savings') return undefined;
+		const fund = a.cash_fund ?? 'its cash';
+		if (expected.steady) return `${fund} yields ${a.cash_yield?.toFixed(2)}% (as an APY) today`;
+		if (a.holdings_value > 0 && a.cash_balance > 0)
+			return `Cash at ${(a.cash_yield ?? 0).toFixed(2)}% blended with ${MARKET_RETURN}% for what's invested`;
+		return undefined;
+	});
 
 	let isLiability = $derived(detail?.account.class === 'liability');
 	// Positions largest first, then the cash beside them. Cash goes last rather
@@ -275,6 +289,9 @@
 					kind={account.type === 'retirement' ? 'retirement' : 'investment'}
 					start={holdings.total_value}
 					defaultMonthly={inflow}
+					defaultRate={expected?.rate}
+					steady={expected?.steady}
+					rateHint={rateHint}
 					loadHistory={() => history(0)}
 				/>
 			{/if}

@@ -442,7 +442,11 @@ Projections are **frontend-only and pure**: `src/lib/projection.ts` (`projectGro
 `projectPayoff`, `monthlyInflow`) with vitest tests. `GrowthProjectionCard` covers investment,
 retirement (also combined on `/investments`) and high-yield savings; `PayoffCard` covers credit
 cards and loans. Their starting contribution/payment is what the household's recurring rules put
-into the account each month (`monthlyInflow`: transfers in + income there). APR isn't stored on
+into the account each month (`monthlyInflow`: transfers in + income there). Their starting return
+is `expectedReturn`: a high-yield savings account's APY, or for an investment/retirement account
+its `cash_yield` (the cash fund's latest yield as an APY, else its latest hand-entered rate) blended
+with `MARKET_RETURN` (7%) by how much of it is cash — an all-SPAXX account projects at SPAXX's yield
+as a `steady` line with no range, not at a stock-market 7%. `/whatif` starts from the same rate. APR isn't stored on
 accounts — it's an assumption like the rest. Assumptions are remembered per device and account
 (`recallValues` in `lib/remember.ts`), but only once they differ from the defaults, so untouched
 values keep following the recurring rules.

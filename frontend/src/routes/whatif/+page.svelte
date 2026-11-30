@@ -10,9 +10,9 @@
 	import { page } from '$app/state';
 	import { getAccountValueHistory, getAccounts, getRules } from '$lib/api';
 	import type { Account, RecurringRule } from '$lib/types';
-	import { accountKindLabel, holdsSecurities } from '$lib/types';
+	import { accountKindLabel } from '$lib/types';
 	import { formatCurrencyWhole, today } from '$lib/format';
-	import { addMonths, formatDuration, monthlyInflow, projectGrowth } from '$lib/projection';
+	import { addMonths, expectedReturn, formatDuration, MARKET_RETURN, monthlyInflow, projectGrowth } from '$lib/projection';
 	import { SERIES } from '$lib/chart';
 	import AccountOptions from '$lib/components/AccountOptions.svelte';
 	import ProjectionChart from '$lib/components/ProjectionChart.svelte';
@@ -49,11 +49,11 @@
 	let lumpYear = $state(5);
 	let real = $state(false);
 
+	// The account's own expected return (its cash yield blended with the market
+	// return by how much is cash); a blank what-if starts from the market.
 	function rateFor(a: Account | undefined): number {
-		if (!a) return 7;
-		if (a.type === 'high_yield_savings') return a.apy ?? 4;
-		if (holdsSecurities(a.type)) return 7;
-		return 0;
+		if (!a) return MARKET_RETURN;
+		return expectedReturn(a)?.rate ?? 0;
 	}
 
 	// Back to the account as it is.

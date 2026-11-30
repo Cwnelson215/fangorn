@@ -95,6 +95,11 @@ export interface Account {
 	tax_treatment: TaxTreatment | null;
 	/** A high-yield savings account's current APY in percent (4.35 = 4.35%). */
 	apy: number | null;
+	/**
+	 * What the account's cash earns now, as an APY in percent: its cash fund's
+	 * latest yield, else its latest hand-entered rate. Null when unknown.
+	 */
+	cash_yield: number | null;
 	/** The money market fund an investment account's cash sits in (SPAXX). */
 	cash_fund: string | null;
 	archived: boolean;

@@ -1,7 +1,8 @@
 <script lang="ts">
 	// "Where is this headed?" for an account that grows by itself: an investment
 	// or retirement account (a return that varies, so a range around it) or a
-	// high-yield savings account (a known APY). The history is real; everything
+	// high-yield savings account (a known APY). An investment account that is all
+	// money market cash is `steady` too: its fund's yield is known, not a guess. The history is real; everything
 	// after today is the assumptions below it, which the user drags around and
 	// this device remembers per account.
 	import type { ValuePoint } from '$lib/types';
@@ -21,6 +22,8 @@
 		start,
 		defaultMonthly,
 		defaultRate,
+		steady = false,
+		rateHint,
 		loadHistory
 	}: {
 		id: string;
@@ -31,6 +34,10 @@
 		defaultMonthly: number;
 		/** Percent: the account's APY for savings, or a long-run market return. */
 		defaultRate?: number;
+		/** A known rate (no range, no inflation toggle) on an investment account. */
+		steady?: boolean;
+		/** Says where `defaultRate` came from, under the rate slider. */
+		rateHint?: string;
 		loadHistory?: () => Promise<ValuePoint[]>;
 	} = $props();
 
@@ -39,7 +46,7 @@
 	const SPREAD = 2;
 	const MILESTONES = [1e3, 5e3, 1e4, 2.5e4, 5e4, 1e5, 2.5e5, 5e5, 1e6, 2e6, 5e6, 1e7];
 
-	let isSavings = $derived(kind === 'savings');
+	let isSavings = $derived(kind === 'savings' || steady);
 
 	function defaults() {
 		return {
@@ -137,7 +144,7 @@
 	);
 	let stack = $derived([
 		{ key: 'contributed', label: 'Put in', color: SERIES.blue },
-		{ key: 'growth', label: isSavings ? 'Interest' : 'Growth', color: SERIES.green }
+		{ key: 'growth', label: kind === 'savings' ? 'Interest' : 'Growth', color: SERIES.green }
 	]);
 </script>
 
@@ -219,11 +226,12 @@
 			max={isSavings ? 8 : 12}
 			step={isSavings ? 0.05 : 0.25}
 			suffix="%"
-			hint={isSavings
-				? defaultRate != null
-					? `Current rate ${defaultRate}%`
-					: undefined
-				: 'US stocks have averaged roughly 10% a year, about 7% after inflation'}
+			hint={rateHint ??
+				(isSavings
+					? defaultRate != null
+						? `Current rate ${defaultRate}%`
+						: undefined
+					: 'US stocks have averaged roughly 10% a year, about 7% after inflation')}
 		/>
 		<SliderField
 			label={kind === 'retirement' ? 'Years until retirement' : 'Years'}

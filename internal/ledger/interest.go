@@ -235,10 +235,16 @@ func (s *Service) fundYields(ctx context.Context, symbol string) ([]interest.Rat
 		if err := rows.Scan(&r.From, &yield); err != nil {
 			return nil, fmt.Errorf("scanning yield: %w", err)
 		}
-		r.APY = (math.Pow(1+yield/100/12, 12) - 1) * 100
+		r.APY = fundAPY(yield)
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// fundAPY converts a money market fund's simple annual yield (percent) to the
+// APY that earns yield ÷ 12 a month (see fundYields).
+func fundAPY(yield float64) float64 {
+	return (math.Pow(1+yield/100/12, 12) - 1) * 100
 }
 
 // SaveFundYield records a fund's yield for a day; a later lookup the same day

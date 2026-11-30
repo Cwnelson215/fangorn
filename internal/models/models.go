@@ -203,6 +203,11 @@ type Account struct {
 	// APY is a high-yield savings account's current rate in percent (4.35 means
 	// 4.35%), nil on every other type and before a rate is set.
 	APY *float64 `json:"apy"`
+	// CashYield is what the account's cash earns now, as an APY in percent: its
+	// cash fund's latest yield when it names one, else its latest hand-entered
+	// rate (a high-yield savings account's APY). Nil when its cash earns nothing
+	// known. Projections blend it with a market return by how much is cash.
+	CashYield *float64 `json:"cash_yield"`
 	// CashFund is the money market fund an investment or retirement account's
 	// uninvested cash sits in (SPAXX at Fidelity); its yield is looked up and
 	// pays the account's monthly cash dividend. Nil on every other type.

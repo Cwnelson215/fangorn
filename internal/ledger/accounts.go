@@ -24,7 +24,11 @@ const accountSelect = `
 	       (SELECT r.apy FROM savings_rates r
 	         WHERE r.account_id = a.id AND r.effective_from <= CURRENT_DATE
 	         ORDER BY r.effective_from DESC LIMIT 1) AS apy,
-	       a.cash_fund, a.archived_at IS NOT NULL AS archived,
+	       a.cash_fund,
+	       (SELECT y.yield FROM security_yields y
+	         WHERE y.symbol = a.cash_fund
+	         ORDER BY y.as_of DESC LIMIT 1) AS fund_yield,
+	       a.archived_at IS NOT NULL AS archived,
 	       b.cash_balance, b.holdings_value, b.cash_balance + b.holdings_value AS balance
 	FROM accounts a
 	JOIN (` + accountBalances + `) b ON b.account_id = a.id`
@@ -32,12 +36,12 @@ const accountSelect = `
 func scanAccount(rows interface{ Scan(...any) error }) (models.Account, error) {
 	var a models.Account
 	var institution, mask, color, notes, tax, fund sql.NullString
-	var apy sql.NullFloat64
+	var apy, fundYield sql.NullFloat64
 	var startDate time.Time
 	err := rows.Scan(
 		&a.ID, &a.HouseholdID, &a.Name, &institution, &a.Type, &a.Class, &mask,
 		&a.StartingBalance, &startDate, &a.Currency, &color, &notes,
-		&tax, &apy, &fund, &a.Archived, &a.CashBalance, &a.HoldingsValue, &a.Balance,
+		&tax, &apy, &fund, &fundYield, &a.Archived, &a.CashBalance, &a.HoldingsValue, &a.Balance,
 	)
 	if err != nil {
 		return a, err
@@ -51,6 +55,11 @@ func scanAccount(rows interface{ Scan(...any) error }) (models.Account, error) {
 	a.CashFund = strPtr(fund)
 	if apy.Valid {
 		a.APY = &apy.Float64
+		a.CashYield = &apy.Float64
+	}
+	if fund.Valid && fundYield.Valid {
+		y := fundAPY(fundYield.Float64)
+		a.CashYield = &y
 	}
 	return a, nil
 }

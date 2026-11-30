@@ -3,7 +3,8 @@
 // dates beyond month counting, no fetching — so the charts and the numbers
 // beside them come from the same place.
 
-import type { Frequency, RecurringRule } from './types';
+import type { Account, Frequency, RecurringRule } from './types';
+import { holdsSecurities } from './types';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -183,4 +184,32 @@ export function formatDuration(months: number): string {
 	if (y === 0) return `${m} mo`;
 	if (m === 0) return `${y} yr`;
 	return `${y} yr ${m} mo`;
+}
+
+/** The long-run return assumed for money invested in stocks and funds, percent. */
+export const MARKET_RETURN = 7;
+
+/**
+ * The yearly return (percent, APY-style) a projection should start from for an
+ * account, and whether it is steady — known in advance, like a savings APY or
+ * a money market fund's yield — rather than a market guess that swings.
+ *
+ * An investment or retirement account blends what its cash earns with the
+ * market return by how much of it is cash: an account that is all SPAXX grows
+ * at SPAXX's yield, not at what stocks do. Cash with no known yield earns 0,
+ * except in an account holding nothing yet, which is assumed to be invested.
+ * `null` for types that don't project growth.
+ */
+export function expectedReturn(
+	a: Pick<Account, 'type' | 'apy' | 'cash_yield' | 'cash_balance' | 'holdings_value'>
+): { rate: number; steady: boolean } | null {
+	if (a.type === 'high_yield_savings') return { rate: a.apy ?? a.cash_yield ?? 4, steady: true };
+	if (!holdsSecurities(a.type)) return null;
+	const cash = Math.max(0, a.cash_balance);
+	const held = Math.max(0, a.holdings_value);
+	if (held === 0) {
+		return a.cash_yield != null ? { rate: round2(a.cash_yield), steady: true } : { rate: MARKET_RETURN, steady: false };
+	}
+	const cashRate = a.cash_yield ?? 0;
+	return { rate: round2((cash * cashRate + held * MARKET_RETURN) / (cash + held)), steady: false };
 }
