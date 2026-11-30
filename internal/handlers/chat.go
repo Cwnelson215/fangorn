@@ -205,6 +205,17 @@ func (h *ChatHandler) Send(w http.ResponseWriter, r *http.Request) {
 			send("text", map[string]string{"text": e.Text})
 		case "tool":
 			send("tool", map[string]string{"label": e.Label})
+		case "usage":
+			// Recorded even if the phone has gone: the request was billed.
+			u := e.Usage
+			if err := h.svc.RecordAssistantUsage(context.WithoutCancel(r.Context()), h.householdID, ledger.AssistantUsage{
+				ChatID: id, MessageID: u.MessageID, Model: u.Model, Round: u.Round, StopReason: u.StopReason,
+				InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+				CacheCreationInputTokens: u.CacheCreationInputTokens, CacheReadInputTokens: u.CacheReadInputTokens,
+				Raw: u.Raw,
+			}); err != nil {
+				log.Printf("chat %d: %v", id, err)
+			}
 		}
 	})
 	if err != nil {

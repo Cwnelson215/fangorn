@@ -397,3 +397,44 @@ func TestReplyWithoutKnowledgeSendsPlainSystem(t *testing.T) {
 		t.Errorf("system = %v, want the plain prompt string", api.requests[0]["system"])
 	}
 }
+
+func TestReplyReportsUsagePerRequest(t *testing.T) {
+	start := `{"type":"message_start","message":{"id":"msg_u","model":"claude-opus-5","content":[],` +
+		`"usage":{"input_tokens":50,"cache_creation_input_tokens":2000,"cache_read_input_tokens":0,"output_tokens":1}}}`
+	api := &fakeAPI{t: t, streams: []string{sse(
+		start,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Partial"}}`,
+		`{"type":"content_block_stop","index":0}`,
+		// The delta's counts are cumulative and win; fields it leaves out keep
+		// message_start's.
+		`{"type":"message_delta","delta":{"stop_reason":"refusal"},"usage":{"input_tokens":50,"output_tokens":321,`+
+			`"iterations":[{"type":"message"}]}}`,
+		msgStop,
+	)}}
+	a := newTestAssistant(t, api)
+	var got []Usage
+	_, err := a.Reply(context.Background(), 1, nil, "q", "2026-09-26", Knowledge{}, func(e Event) {
+		if e.Kind == "usage" {
+			got = append(got, e.Usage)
+		}
+	})
+	// Declined, but the request was still billed and still reported.
+	if !errors.Is(err, ErrDeclined) {
+		t.Fatalf("err = %v, want ErrDeclined", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("usage events = %d, want 1", len(got))
+	}
+	u := got[0]
+	if u.MessageID != "msg_u" || u.Model != "claude-opus-5" || u.StopReason != "refusal" || u.Round != 1 {
+		t.Errorf("usage identity = %+v", u)
+	}
+	if u.InputTokens != 50 || u.OutputTokens != 321 || u.CacheCreationInputTokens != 2000 || u.CacheReadInputTokens != 0 {
+		t.Errorf("usage counts = %+v", u)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(u.Raw, &raw); err != nil || raw["iterations"] == nil {
+		t.Errorf("raw usage = %s (%v), want the iterations kept", u.Raw, err)
+	}
+}

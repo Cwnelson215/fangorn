@@ -84,6 +84,8 @@ type toolDef struct {
 type response struct {
 	Model      string
 	StopReason string
+	// Usage is what the request was billed for, as far as the stream got.
+	Usage Usage
 	// Content holds each block as the API sent it, deltas applied, so it can be
 	// replayed verbatim — thinking blocks are only accepted back unchanged.
 	Content []map[string]any
@@ -130,8 +132,12 @@ type streamEvent struct {
 	Type    string `json:"type"`
 	Index   int    `json:"index"`
 	Message struct {
-		Model string `json:"model"`
+		ID    string          `json:"id"`
+		Model string          `json:"model"`
+		Usage json.RawMessage `json:"usage"`
 	} `json:"message"`
+	// Usage is on message_delta: the counts so far, cumulative.
+	Usage        json.RawMessage `json:"usage"`
 	ContentBlock json.RawMessage `json:"content_block"`
 	Delta        struct {
 		Type        string `json:"type"`
@@ -172,6 +178,9 @@ func readStream(r io.Reader, onText func(string)) (response, error) {
 		switch ev.Type {
 		case "message_start":
 			out.Model = ev.Message.Model
+			out.Usage.MessageID = ev.Message.ID
+			out.Usage.Model = ev.Message.Model
+			out.Usage.merge(ev.Message.Usage)
 
 		case "content_block_start":
 			block, err := decodeBlock(ev.ContentBlock)
@@ -232,7 +241,9 @@ func readStream(r io.Reader, onText func(string)) (response, error) {
 		case "message_delta":
 			if ev.Delta.StopReason != "" {
 				out.StopReason = ev.Delta.StopReason
+				out.Usage.StopReason = ev.Delta.StopReason
 			}
+			out.Usage.merge(ev.Usage)
 
 		case "message_stop":
 			stopped = true
@@ -308,4 +319,50 @@ func statusError(status int, body []byte) error {
 		return fmt.Errorf("%w: status %d: %s", ErrRejectedKey, status, detail)
 	}
 	return fmt.Errorf("assistant: status %d: %s", status, detail)
+}
+
+// Usage is what one Messages API request was billed for. message_start carries
+// the input side and message_delta the running totals, so each overlays the
+// last; Raw keeps the whole merged object (cache detail, fallback iterations)
+// for anything the named fields don't cover.
+type Usage struct {
+	MessageID  string
+	Model      string
+	StopReason string
+	// Round is which request of the turn this was: tool calls take several.
+	Round                    int
+	InputTokens              int64
+	OutputTokens             int64
+	CacheCreationInputTokens int64
+	CacheReadInputTokens     int64
+	Raw                      json.RawMessage
+}
+
+func (u *Usage) merge(raw json.RawMessage) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return
+	}
+	var add map[string]json.RawMessage
+	if json.Unmarshal(raw, &add) != nil {
+		return
+	}
+	all := map[string]json.RawMessage{}
+	if len(u.Raw) > 0 {
+		_ = json.Unmarshal(u.Raw, &all)
+	}
+	for k, v := range add {
+		if string(v) != "null" {
+			all[k] = v
+		}
+	}
+	u.Raw, _ = json.Marshal(all)
+	num := func(k string) int64 {
+		var n int64
+		_ = json.Unmarshal(all[k], &n)
+		return n
+	}
+	u.InputTokens = num("input_tokens")
+	u.OutputTokens = num("output_tokens")
+	u.CacheCreationInputTokens = num("cache_creation_input_tokens")
+	u.CacheReadInputTokens = num("cache_read_input_tokens")
 }

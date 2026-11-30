@@ -552,6 +552,13 @@ list would be summed as if complete.
   precedes the history would invalidate the thinking blocks replayed after it. So a removed file
   is only marked `removed_at` while a chat still names it, and deleted with the last such chat
   (`purgeRemovedFiles`).
+- **Usage is recorded, never shown.** Every Messages API request a turn makes (one per tool round)
+  writes an `assistant_usage` row: model, round, stop reason, the four token counts and the raw usage
+  object (fallback `iterations` included). `readStream` overlays `message_delta`'s cumulative usage on
+  `message_start`'s; `Reply` emits it as a `usage` event even when the request then fails (a refusal
+  or a dropped stream was still billed) and the chat handler stores it with a non-cancellable
+  context. Rows keep their cost when the chat is deleted (`chat_id` → NULL). Find a big one with
+  `SELECT * FROM assistant_usage ORDER BY input_tokens + cache_creation_input_tokens + output_tokens DESC`.
 - Enabled whenever `ANTHROPIC_API_KEY` is set (independent of `RECEIPTS_PROVIDER`); otherwise
   `GET /api/chats` reports `enabled: false` and the page says so.
 
@@ -588,6 +595,7 @@ each month's income-category budgets into their sum and deleting them.
 `024_assistant_context` adds `households.assistant_instructions`, `assistant_files` and
 `chats.context` (what Ask knows beyond the ledger, snapshotted per chat).
 `025_goal_parents` adds `goals.parent_id` (a monthly goal counting toward a long-term goal).
+`026_assistant_usage` adds `assistant_usage` (tokens billed per Ask API request, recorded not shown).
 
 ## Conventions
 

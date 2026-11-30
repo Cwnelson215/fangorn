@@ -86,11 +86,14 @@ How to answer:
 
 // Event is something the app shows while a turn runs.
 type Event struct {
-	// Kind is "text" (Text is the next piece of the answer) or "tool" (Label
-	// says what is being looked up).
+	// Kind is "text" (Text is the next piece of the answer), "tool" (Label
+	// says what is being looked up) or "usage" (Usage is what one API request
+	// cost — for the record, not for display; sent even when the request
+	// failed partway, since what streamed was still billed).
 	Kind  string
 	Text  string
 	Label string
+	Usage Usage
 }
 
 // Reply answers text, continuing the conversation in transcript, and returns
@@ -134,6 +137,10 @@ func (a *Assistant) Reply(ctx context.Context, householdID int, transcript []jso
 			Thinking:     thinking{Type: "adaptive"},
 			OutputConfig: outputConfig{Effort: effort},
 		}, func(delta string) { emit(Event{Kind: "text", Text: delta}) })
+		if resp.Usage.MessageID != "" {
+			resp.Usage.Round = round + 1
+			emit(Event{Kind: "usage", Usage: resp.Usage})
+		}
 		if err != nil {
 			return nil, err
 		}
