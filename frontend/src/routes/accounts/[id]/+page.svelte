@@ -1,8 +1,16 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { getAccount, getAccountValueHistory, getHoldings, getRules, getTrades } from '$lib/api';
-	import type { AccountDetail, Holdings, Slice, Trade } from '$lib/types';
+	import {
+		getAccount,
+		getAccountValueHistory,
+		getAccounts,
+		getCategories,
+		getHoldings,
+		getRules,
+		getTrades
+	} from '$lib/api';
+	import type { Account, AccountDetail, Category, Holdings, Slice, Trade } from '$lib/types';
 	import { TRADE_SIDE_LABELS, accountKindLabel, holdsSecurities } from '$lib/types';
 	import {
 		formatCards,
@@ -19,6 +27,7 @@
 	} from '$lib/format';
 	import { startPolling } from '$lib/poll';
 	import TransactionRow from '$lib/components/TransactionRow.svelte';
+	import TransactionEditor, { isEditable } from '$lib/components/TransactionEditor.svelte';
 	import HoldingsTable from '$lib/components/HoldingsTable.svelte';
 	import DividendsCard from '$lib/components/DividendsCard.svelte';
 	import ReconcileModal from '$lib/components/ReconcileModal.svelte';
@@ -50,6 +59,13 @@
 	let reconcileOpen = $state(false);
 	let editingTrade = $state<Trade | null>(null);
 
+	// The register's rows open the same forms Activity's do, which need every
+	// account (a transfer's other side) and the categories.
+	let accounts = $state<Account[]>([]);
+	let categories = $state<Category[]>([]);
+	let editor = $state<TransactionEditor>();
+	let editError = $state<string | null>(null);
+
 	let accountId = $derived(Number(page.params.id));
 	let isInvestment = $derived(detail ? holdsSecurities(detail.account.type) : false);
 
@@ -61,8 +77,13 @@
 	async function load() {
 		loading = true;
 		error = null;
+		editError = null;
 		try {
-			detail = await getAccount(accountId);
+			[detail, accounts, categories] = await Promise.all([
+				getAccount(accountId),
+				getAccounts(),
+				getCategories()
+			]);
 			if (holdsSecurities(detail.account.type)) {
 				[holdings, trades] = await Promise.all([getHoldings(accountId), getTrades(accountId)]);
 			}
@@ -336,6 +357,9 @@
 
 		<div class="card">
 			<h2>{isInvestment ? 'Cash activity' : 'Register'}</h2>
+			{#if editError}
+				<p class="error-text">{editError}</p>
+			{/if}
 			{#if detail.transactions.length === 0}
 				<p class="muted small">
 					{#if isInvestment}
@@ -357,13 +381,26 @@
 						{#each registerDays as day (day.date)}
 							<div class="day-heading">{formatDayHeading(day.date)}</div>
 							{#each day.items as transaction (transaction.id)}
-								<TransactionRow {transaction} showAccount={false} showRunningBalance={true} />
+								<TransactionRow
+									{transaction}
+									showAccount={false}
+									showRunningBalance={true}
+									onedit={isEditable(transaction) ? (t) => editor?.edit(t) : undefined}
+								/>
 							{/each}
 						{/each}
 					</div>
 				</div>
 			{/if}
 		</div>
+
+		<TransactionEditor
+			bind:this={editor}
+			{accounts}
+			{categories}
+			onsaved={load}
+			onerror={(message) => (editError = message)}
+		/>
 
 		<CloseAccountCard {account} holdingsValue={holdings?.holdings_value ?? 0} onchanged={load} />
 

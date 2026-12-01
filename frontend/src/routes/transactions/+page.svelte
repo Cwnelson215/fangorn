@@ -1,12 +1,11 @@
 <script lang="ts">
 	import AccountOptions from '$lib/components/AccountOptions.svelte';
 	import { onMount } from 'svelte';
-	import { getAccounts, getCategories, getTransactions, getTransfer, type TransactionQuery } from '$lib/api';
-	import type { Account, Category, Transaction, Transfer } from '$lib/types';
+	import { getAccounts, getCategories, getTransactions, type TransactionQuery } from '$lib/api';
+	import type { Account, Category, Transaction } from '$lib/types';
 	import { formatDayHeading, groupByDate } from '$lib/format';
 	import TransactionRow from '$lib/components/TransactionRow.svelte';
-	import TransferModal from '$lib/components/TransferModal.svelte';
-	import TransactionModal from '$lib/components/TransactionModal.svelte';
+	import TransactionEditor, { isEditable } from '$lib/components/TransactionEditor.svelte';
 	import Field from '$lib/components/Field.svelte';
 	import Button from '$lib/components/Button.svelte';
 
@@ -30,9 +29,7 @@
 	);
 	let days = $derived(groupByDate(transactions, (t) => t.date));
 
-	// Entry form
-	let modalOpen = $state(false);
-	let editing = $state<Transaction | null>(null);
+	let editor: TransactionEditor;
 
 	onMount(async () => {
 		try {
@@ -64,46 +61,6 @@
 		}
 	}
 
-	function openCreate() {
-		editing = null;
-		modalOpen = true;
-	}
-
-	// Income, expenses and refunds are edited here, and a transfer opens its own
-	// form, which edits both legs. A trade's cash side belongs to its trade, on
-	// the account's page.
-	function isEditable(transaction: Transaction): boolean {
-		return (
-			transaction.kind === 'income' ||
-			transaction.kind === 'expense' ||
-			transaction.kind === 'refund' ||
-			(transaction.kind === 'transfer' && !!transaction.transfer_group_id)
-		);
-	}
-
-	let transferOpen = $state(false);
-	let editingTransfer = $state<Transfer | null>(null);
-
-	async function openTransfer(groupId: string) {
-		loadError = null;
-		try {
-			editingTransfer = await getTransfer(groupId);
-			transferOpen = true;
-		} catch (e) {
-			loadError = e instanceof Error ? e.message : 'Could not load the transfer';
-		}
-	}
-
-	function openEdit(transaction: Transaction) {
-		if (!isEditable(transaction)) return;
-		if (transaction.kind === 'transfer') {
-			openTransfer(transaction.transfer_group_id!);
-			return;
-		}
-
-		editing = transaction;
-		modalOpen = true;
-	}
 </script>
 
 <div class="page">
@@ -111,7 +68,7 @@
 		<h1>Transactions</h1>
 		<span class="header-actions">
 			<a class="scan" href="/receipts">Scan receipt</a>
-			<Button onclick={openCreate} disabled={accounts.length === 0}>Log Transaction</Button>
+			<Button onclick={() => editor.create()} disabled={accounts.length === 0}>Log Transaction</Button>
 		</span>
 	</div>
 
@@ -196,7 +153,7 @@
 							{#each day.items as transaction (transaction.id)}
 								<TransactionRow
 									{transaction}
-									onedit={isEditable(transaction) ? openEdit : undefined}
+									onedit={isEditable(transaction) ? (t) => editor.edit(t) : undefined}
 								/>
 							{/each}
 						{/each}
@@ -207,9 +164,13 @@
 	{/if}
 </div>
 
-<TransferModal {accounts} transfer={editingTransfer} bind:open={transferOpen} onsaved={load} />
-
-<TransactionModal {accounts} {categories} transaction={editing} bind:open={modalOpen} onsaved={load} />
+<TransactionEditor
+	bind:this={editor}
+	{accounts}
+	{categories}
+	onsaved={load}
+	onerror={(message) => (loadError = message)}
+/>
 
 <style>
 	h2 {
